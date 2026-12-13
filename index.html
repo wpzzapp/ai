@@ -196,7 +196,7 @@ async function loadModel() {
     });
     $('info').textContent = '준비 중…';
     await wllama.loadModel([modelBlob], {
-      n_ctx: 65536,
+      n_ctx: 32768,
       n_batch: 2048,
       n_ubatch: 256,
       n_threads: Math.min(N_THREADS, navigator.hardwareConcurrency || N_THREADS),
