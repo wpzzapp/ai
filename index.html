@@ -143,6 +143,7 @@ const wllama = new Wllama({
   default: 'https://cdn.jsdelivr.net/npm/@wllama/wllama@3.8.1/esm/wasm/wllama.wasm'
 }, { suppressNativeLog: true });
 let ctrl = null;
+let busy = Promise.resolve();
 let history = [];
 
 
@@ -317,30 +318,40 @@ $('form').addEventListener('submit', async e => {
     if (stick) chat.scrollTop = chat.scrollHeight;
   };
   try {
-    const stream = await Promise.race([quiet(wllama.createChatCompletion({
-      messages: hist, stream: true,
-      temperature: 0.6, top_p: 0.8, top_k: 30,
-      chat_template_kwargs: { enable_thinking: false },
-      abortSignal: ctrl.signal
-    })), aborted]);
-    const it = ctrl.signal.aborted ? null : stream[Symbol.asyncIterator]();
-    while (it) {
-      const { done, value } = await Promise.race([quiet(it.next()), aborted]);
-      if (done || ctrl.signal.aborted) break;
-      feed(value.choices[0]?.delta?.content ?? '');
-      if (!raf) raf = requestAnimationFrame(paint);
+    // 이전 생성(중지/새 대화로 끊긴 것 포함)이 엔진에서 완전히 끝날 때까지 대기
+    await Promise.race([busy, aborted]);
+    if (!my.signal.aborted) {
+      const job = (async () => {
+        const stream = await wllama.createChatCompletion({
+          messages: hist.slice(), stream: true,
+          temperature: 0.6, top_p: 0.8, top_k: 30,
+          chat_template_kwargs: { enable_thinking: false },
+          abortSignal: my.signal
+        });
+        for await (const value of stream) {
+          if (my.signal.aborted) break;
+          feed(value.choices?.[0]?.delta?.content ?? '');
+          if (!raf) raf = requestAnimationFrame(paint);
+        }
+      })();
+      busy = job.catch(() => {});
+      await Promise.race([job, aborted]);
     }
     cancelAnimationFrame(raf);
     flush(); paint();
     hist.push({ role: 'assistant', content: clean() });
   } catch (err) {
-    if (err.name === 'AbortError' || err.name === 'WllamaAbortError') {
+    cancelAnimationFrame(raf);
+    if (my.signal.aborted || err.name === 'AbortError' || err.name === 'WllamaAbortError') {
       flush();
       hist.push({ role: 'assistant', content: clean() });
     } else {
-      out.classList.add('err'); out.classList.remove('md');
       console.error(err);
-      out.textContent = '대화 길이가 길어서 답변을 만들지 못했어요. 새로고침 해 주세요.';
+      out.classList.add('err'); out.classList.remove('md');
+      const msg = String(err?.message || err);
+      out.textContent = /context|n_ctx|kv|exceed|too long|overflow/i.test(msg)
+        ? '대화가 너무 길어요. "새 대화"를 눌러 주세요.'
+        : '답변을 만들지 못했어요: ' + msg;
       hist.pop();
     }
   } finally {
