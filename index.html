@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-<title>Jupiter AI</title>
+<title>wpzz AI</title>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" crossorigin>
 <script>
@@ -101,7 +101,7 @@ button:disabled{opacity:.5;cursor:default}
 </head>
 <body>
 <header>
-<h1>Jupiter AI</h1>
+<h1>wpzz AI</h1>
 <button id="new" type="button">새 대화</button>
 </header>
 <div id="status">
@@ -208,7 +208,7 @@ async function loadModel() {
     $('status').remove();
     $('send').disabled = false;
     input.focus();
-    addMsg('bot thinking', 'Jupiter-V3 준비 완료! 메시지를 입력해 대화할 수 있어요.');
+    addMsg('bot thinking', 'wpzz-v2 준비 완료! 메시지를 입력해 대화할 수 있어요.');
   } catch (e) {
     console.error(e);
     $('bar').remove();
@@ -319,7 +319,7 @@ $('form').addEventListener('submit', async e => {
   try {
     const stream = await Promise.race([quiet(wllama.createChatCompletion({
       messages: hist, stream: true,
-      temperature: 0.6, top_p: 0.75, top_k: 20,
+      temperature: 0.6, top_p: 0.8, top_k: 30,
       chat_template_kwargs: { enable_thinking: false },
       abortSignal: ctrl.signal
     })), aborted]);
