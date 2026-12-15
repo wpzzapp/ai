@@ -98,7 +98,7 @@ button:disabled{opacity:.5;cursor:default}
 .ad a{color:inherit;text-decoration:underline;font-size:13px;word-break:break-all}
 [hidden]{display:none!important}
 #web{margin-right:auto;background:#fff;color:var(--mut);border:1px solid #e5e5e5;border-radius:17px;padding:5px 14px;font-size:13px}
-#web[data-mode=on]{background:var(--accent);border-color:var(--accent);color:#fff}
+#web[data-mode=auto]{background:var(--accent);border-color:var(--accent);color:#fff}
 .sources{margin-top:10px;font-size:13px;color:var(--mut)}
 .sources a{display:block;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
@@ -120,7 +120,7 @@ button:disabled{opacity:.5;cursor:default}
 <form id="form">
 <textarea id="input" rows="1" placeholder="메시지를 입력하세요"></textarea>
 <div class="tools">
-<button id="web" type="button" title="누르면 자동 → 항상 → 끔" data-mode="auto" hidden>검색 자동</button>
+<button id="web" type="button" title="누르면 자동 ↔ 끔" data-mode="auto" hidden>검색 자동</button>
 <button id="send" type="submit" title="보내기" disabled>↑</button>
 <button id="stop" type="button" title="중지" hidden>■</button>
 </div>
@@ -301,24 +301,37 @@ const systemPrompt = canSearch => `너는 "왑즈 AI"다. 사용자의 언어로
 예: "아이폰 신제품은?" → [검색: 아이폰 신제품], 이어서 "가격은?" → [검색: 아이폰 신제품 가격]` : '');
 const TAG = /^\s*\[\s*검색\s*[:：]\s*([^\]\n]*)(?:\]|\n|$)/;
 const TAG_DONE = /^\s*\[\s*검색\s*[:：][^\]\n]*[\]\n]/;
-// 이 말이 있으면 AI 판단을 기다리지 않고 바로 검색
-const MUST_SEARCH = /뉴스|날씨|주가|환율|시세|최신|검색해|찾아\s?(봐|줘)/;
-// 짧거나 "그럼", "그거"처럼 앞 대화에 기대는 질문
-const isFollowUp = q => q.length <= 12 || /^(그|이|저|또|왜|얼마)|그거|그건|이거|이건|거기/.test(q);
+// 강제 검색 규칙: 모델이 작아 판단을 맡기지 않고 코드가 정함
+const TOPIC = /뉴스|속보|날씨|기온|미세먼지|주가|코스피|코스닥|환율|시세|비트코인|금리|최신|검색해|찾아\s?(봐|줘|주)/;
+const ASKS = /알려\s?(줘|주|줄)/;
+const NO_SEARCH = /코드|코딩|번역|계산|풀이|^(너|네|내|나)(\s|의|는|가)/;
+const mustSearch = q => TOPIC.test(q) || (ASKS.test(q) && q.length <= 40 && !NO_SEARCH.test(q));
+// "그럼 가격은?", "내일은?"처럼 앞 질문에 기대는 말
+const LEAD = /^(그럼|그러면|그거|그건|그게|이거|이건|거기|그리고|그)\s+/;
+const isFollowUp = q => LEAD.test(q) || /^.{1,8}(은|는|도)[\s?]*$/.test(q);
+let lastQuery = ''; // 바로 앞 질문의 검색어
+function followQuery(ai, text) {
+  const own = searchQuery(text.replace(LEAD, '')).replace(/(은|는|도)$/, '');
+  const q = searchQuery(ai);
+  // AI가 질문을 그대로 베끼거나 엉뚱한 말을 하면 "앞 검색어 + 이번 질문"으로 대신함
+  const ok = q.length <= 40 && q !== searchQuery(text) && q !== own && q !== lastQuery
+    && !(/오늘/.test(q) && /내일|모레|어제/.test(q))
+    && lastQuery.split(' ').some(w => w.length > 1 && q.includes(w)) && q.includes(own);
+  if (ok) return q;
+  // "내일은?"이면 앞 검색어의 "오늘"을 "내일"로 바꿈
+  const DAY = /오늘|내일|모레|어제|이번 주|다음 주|주말/;
+  const base = DAY.test(own) ? lastQuery.replace(DAY, '').trim() : lastQuery;
+  return (DAY.test(own) ? `${own} ${base}` : `${base} ${own}`).replace(/\s+/g, ' ').trim();
+}
 const askQuery = q => `${q}\n\n(답하지 말고, 대화를 참고해 이 질문의 웹 검색어만 한 줄로 써라.)`;
 const tidyQuery = t => (t.match(TAG)?.[1] ?? t).trim().split('\n')[0].replace(/^검색어\s*[:：]\s*/, '').replace(/["'“”‘’`\[\]]/g, '').trim().slice(0, 200);
-// 부탁하는 말을 떼고, 날마다 바뀌는 주제에는 오늘 날짜를 붙여 검색어로 만듦 (AI를 쓰지 않아 즉시 끝남)
-const ASK_END = /\s*(?:좀\s*)?(?:(?:알려|검색해|찾아|보여|말해|설명해|요약해|정리해)\s*(?:서|줘|줘요|주세요|줄래|줄래요|봐|봐줘|봐요|봐주세요)?|뭐야|뭐예요|뭐지|뭐 있어|어때|어때요|궁금해|궁금해요)[\s?!.~]*$/;
+// 부탁하는 말을 떼어 검색어만 남김: "삼성 주가 알려줘" → "삼성 주가"
+const ASK_END = /\s*(?:좀\s*)?(?:(?:알려|검색해|찾아|보여|말해|설명해|요약해|정리해)\s*(?:서|줘|줘요|주세요|줄래|줄래요|줄 수 있어|줄 수 있어요|봐|봐줘|봐요|봐주세요)?|얼마야|얼마예요|얼마지|뭐야|뭐예요|뭐지|뭐 있어|어때|어때요|궁금해|궁금해요)[\s?!.~]*$/;
 function searchQuery(t) {
-  let q = t.replace(/\s+/g, ' ').trim(), prev;
+  let q = t.replace(/\s+/g, ' ').trim().replace(/^(야|저기|혹시)[,\s]+/, ''), prev;
   do { prev = q; q = q.replace(ASK_END, '').trim(); } while (q !== prev);
   if (q !== t.trim()) q = q.replace(/\s*에 대해서?$/, '').replace(/([가-힣]{2,})[을를]$/, '$1').replace(/\s+좀$/, '');
   q = q.replace(/[\s?!.~]+$/, '');
-  if (/뉴스|날씨|주가|환율|시세/.test(q) && !/\d|어제|내일|모레|주말|이번|지난|다음/.test(q)) {
-    const d = new Date().toLocaleDateString('ko-KR', { dateStyle: 'long' });
-    q = q.replace(/오늘의?|지금|현재|최신/g, '').replace(/\s+/g, ' ').trim();
-    q = `${d} ${q === '뉴스' ? '주요 뉴스' : q}`;
-  }
   return q || t;
 }
 function grounded(q, results) {
@@ -338,7 +351,7 @@ function addSources(el, results, note, query) {
 }
 const web = $('web');
 web.hidden = !SEARCH_URL;
-const MODES = { auto: ['on', '검색 항상'], on: ['off', '검색 끔'], off: ['auto', '검색 자동'] };
+const MODES = { auto: ['off', '검색 끔'], off: ['auto', '검색 자동'] };
 web.onclick = () => { [web.dataset.mode, web.textContent] = MODES[web.dataset.mode]; };
 const render = (el, text) => { el.innerHTML = md(text); addCodeCopy(el); };
 input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; });
@@ -433,22 +446,20 @@ $('form').addEventListener('submit', async e => {
         return clean();
       };
       const job = (async () => {
-        if (mode === 'on' || (mode === 'auto' && MUST_SEARCH.test(text))) {
-          // 무조건 검색: 이어지는 질문이면 AI가 대화를 보고 검색어를 다시 씀
-          query = text;
-          if (hist.length > 1 && isFollowUp(text)) {
-            planning = true;
-            say('(검색어 정하는 중...)');
-            query = tidyQuery(await generate(withLast(askQuery(text)), c => c.includes('\n') || c.length > 120, 0.1)) || text;
-          }
-          query = searchQuery(query);
+        const follow = mode === 'auto' && lastQuery && isFollowUp(text);
+        if (follow) {
+          planning = true;
+          say('(검색어 정하는 중...)');
+          query = followQuery(tidyQuery(await generate(withLast(askQuery(text)), c => c.includes('\n') || c.length > 60, 0.1)), text);
+        } else if (mode === 'auto' && mustSearch(text)) {
+          query = searchQuery(text);
         } else {
           // 자동: AI가 바로 답하거나 [검색: ...]으로 검색을 요청함
           const c = await generate(base, c => TAG_DONE.test(c) || (TAG.test(c) && c.length > 220));
           if (mode === 'off' || !TAG.test(c)) return;
           query = searchQuery(tidyQuery(c) || text);
         }
-        const asked = mode === 'auto' && TAG.test(clean()) && !planning;
+        const asked = mode === 'auto' && !planning && TAG.test(clean());
         if (my.signal.aborted) return;
         acc = ''; planning = false;
         say(`(검색하는 중... "${query}")`);
@@ -472,6 +483,7 @@ $('form').addEventListener('submit', async e => {
       await Promise.race([job, aborted]);
     }
     finished = true;
+    if (history === hist) lastQuery = query;
     status = my.signal.aborted ? '(중지됨)' : '답변을 만들지 못했어요. 다시 물어봐 주세요.';
     cancelAnimationFrame(raf);
     flush(); paint();
@@ -506,7 +518,7 @@ const welcome = $('welcome');
 $('new').onclick = () => {
   stop(); ctrl = null;
   $('send').hidden = false; $('stop').hidden = true;
-  history = [];
+  history = []; lastQuery = '';
   chat.replaceChildren(welcome);
   input.focus();
 };
